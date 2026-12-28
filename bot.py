@@ -94,7 +94,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "💫 𝗨𝗡𝗟𝗜𝗠𝗜𝗧𝗘𝗗 𝗙𝗢𝗟𝗟𝗢𝗪𝗘𝗥\n"
         "🎁 𝗙𝗢𝗥 𝗙𝗥𝗘𝗘 ♡\n"
         "━━━━━━━━━━━━━━\n"
-        "👑 👑 𝐎𝐖𝐍𝐄𝐑\n"
+        "👑 👑 𝐎𝐖𝐍𝐄𝗥\n"
         "↳ @SABBIR_XYZ10"
     )
     await update.message.reply_text(text, reply_markup=MAIN_KB)
@@ -375,6 +375,15 @@ async def msg_router(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 # ==================== MAIN ====================
 def main():
+    # Python 3.12+ / 3.14-এ event loop নিজে থেকে তৈরি হয় না —
+    # তাই ম্যানুয়ালি সেট করে দিতে হয়, নইলে PTB ক্র্যাশ করে।
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("loop closed")
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
     storage.init_db()
     start_health_server()
 
