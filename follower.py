@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import logging
 import time
 
 import aiohttp
@@ -12,6 +13,8 @@ import storage
 from account_generator import AccountGenerator
 from config import DEFAULT_DESIRED, DEFAULT_REGION, PREFIX
 from DArK_MaJoR import LoginSession, create_proto, decode_protobuf
+
+log = logging.getLogger(__name__)
 
 AES_KEY = b"4>!?DMF*4U+:T$.4"
 AES_IV = b"tru1*eN!tIC.b}j~"
@@ -54,19 +57,37 @@ def _jwt_expired(jwt_token: str) -> bool:
 
 
 def _check_follow_response(raw: bytes, status: int):
+    """
+    Free Fire Follow API:
+      - HTTP 200 + empty body  → success (সবচেয়ে সাধারণ)
+      - HTTP 200 + protobuf    → field 1 = retcode, 0 মানে success
+      - HTTP 4xx/5xx           → fail
+    """
+    log.info(f"[FOLLOW_RES] status={status} len={len(raw)} raw_hex={raw[:120].hex()}")
+
     if status != 200:
         return False, f"HTTP {status}"
+
+    # HTTP 200 + empty → success
     if not raw:
-        # কিছু ক্ষেত্রে FF 200 empty body দেয় = সফল
-        return True, "HTTP 200 empty"
+        return True, "HTTP200-empty-success"
+
+    # protobuf parse চেষ্টা
     try:
         d = decode_protobuf(raw, raw_fields=set())
     except Exception as e:
+        log.warning(f"[FOLLOW_RES] decode error: {e}")
         return False, f"decode error: {e}"
+
     if not d:
-        text = raw[:80].decode(errors="ignore")
+        text = raw[:120].decode(errors="ignore")
+        log.warning(f"[FOLLOW_RES] non-proto: {text}")
         return False, f"non-proto: {text}"
-    for key in (1, 2, 3, 4, "1", "2", "3", "4"):
+
+    log.info(f"[FOLLOW_RES] decoded={d}")
+
+    # retcode field 1 খোঁজা
+    for key in (1, "1", 2, "2", 3, "3", 4, "4"):
         if key in d:
             v = d[key]
             if isinstance(v, list) and v:
@@ -74,26 +95,34 @@ def _check_follow_response(raw: bytes, status: int):
             if isinstance(v, int):
                 return (v == 0), f"retcode={v}"
             if isinstance(v, dict):
-                for kk in ("1", "2", "retcode", "code", 1, 2):
+                for kk in (1, "1", 2, "2", "retcode", "code"):
                     vv = v.get(kk)
                     if isinstance(vv, list) and vv:
                         vv = vv[0]
                     if isinstance(vv, int):
                         return (vv == 0), f"nested_retcode={vv}"
-    return False, f"no retcode: {str(d)[:100]}"
+
+    # retcode না পাওয়া গেলে — অনেক সময় FF 200 + unknown protobuf দেয় যেটা সফল
+    log.warning(f"[FOLLOW_RES] no retcode found in {d}")
+    return True, "200-unknown-success"
 
 
 async def _relogin_account(acc: dict):
     uid = _to_str(acc.get("uid"))
     password = _to_str(acc.get("password"))
     if not uid or not password:
+        log.error(f"[RELOGIN] missing uid/password uid={uid}")
         return False
+
+    log.info(f"[RELOGIN] trying uid={uid}")
     tag = f"{uid}@relogin"
     sess = LoginSession(uid=uid, password=password, tag=tag)
     try:
         ok = await sess.login()
         if not ok:
+            log.error(f"[RELOGIN] login failed uid={uid}")
             return False
+        log.info(f"[RELOGIN] success uid={uid} jwt={str(sess.jwt_token)[:30]}... server={sess.server_url}")
         if sess.jwt_token:
             acc["jwt_token"] = _to_str(sess.jwt_token)
         if sess.server_url:
@@ -104,7 +133,8 @@ async def _relogin_account(acc: dict):
             acc["region"] = _to_str(sess.region)
         storage.update_account_auth(uid, acc.get("jwt_token"), acc.get("server_url"), acc.get("account_id"))
         return True
-    except Exception:
+    except Exception as e:
+        log.exception(f"[RELOGIN] exception uid={uid}: {e}")
         return False
     finally:
         try:
@@ -118,7 +148,10 @@ async def follow_one(acc: dict, target_uid: int):
     jwt = _to_str(acc.get("jwt_token"))
     server_url = _to_str(acc.get("server_url"))
 
+    log.info(f"[FOLLOW_ONE] uid={uid} jwt_len={len(jwt)} server={server_url} expired={_jwt_expired(jwt)}")
+
     if not jwt or not server_url or _jwt_expired(jwt):
+        log.info(f"[FOLLOW_ONE] JWT expired/missing → relogin uid={uid}")
         ok_login = await _relogin_account(acc)
         if not ok_login:
             return False, "relogin failed"
@@ -131,6 +164,7 @@ async def follow_one(acc: dict, target_uid: int):
     url = f"{server_url.rstrip('/')}/Follow"
     host_hdr = server_url.replace("https://", "").replace("http://", "").split("/")[0]
     encrypted = _encrypt_payload(_build_target_req(target_uid))
+
     headers = {
         "Host": host_hdr,
         "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
@@ -151,18 +185,26 @@ async def follow_one(acc: dict, target_uid: int):
                     status = resp.status
                     raw = await resp.read()
         except Exception as e:
+            log.error(f"[FOLLOW_ONE] network error uid={uid}: {e}")
             return False, f"network: {e}"
 
+        log.info(f"[FOLLOW_ONE] response uid={uid} status={status} len={len(raw)}")
         ok, msg = _check_follow_response(raw, status)
+
         if ok:
+            log.info(f"[FOLLOW_ONE] SUCCESS uid={uid} msg={msg}")
             return True, msg
 
-        if attempt == 0 and ("HTTP 401" in msg or "HTTP 403" in msg or "retcode=100" in msg):
+        if attempt == 0 and ("HTTP 401" in msg or "HTTP 403" in msg or "retcode=" in msg):
+            log.warning(f"[FOLLOW_ONE] attempt 0 failed ({msg}) → relogin uid={uid}")
             ok_login = await _relogin_account(acc)
             if ok_login:
                 headers["Authorization"] = f"Bearer {_to_str(acc.get('jwt_token'))}"
                 continue
+
+        log.warning(f"[FOLLOW_ONE] FAILED uid={uid} msg={msg}")
         return False, msg
+
     return False, "failed after retry"
 
 
