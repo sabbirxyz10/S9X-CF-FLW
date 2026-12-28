@@ -1,0 +1,7 @@
+python-telegram-bot==21.6
+aiohttp
+httpx
+requests
+pycryptodome
+google-play-scraper
+urllib3
