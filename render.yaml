@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: s9x-craftland-follower-bot
+    name: s9x-cf-flw
     runtime: python
     plan: free
     region: singapore
