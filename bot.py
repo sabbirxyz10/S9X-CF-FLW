@@ -29,9 +29,8 @@ from follower import run_follow_job
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-ASK_UID, ASK_COUPON, ADMIN_ADD_COINS, ADMIN_NEW_COUPON, ADMIN_MSG_USER = range(5)
+ASK_UID, ASK_COUPON, ADMIN_ADD_COINS, ADMIN_NEW_COUPON = range(4)
 
-# ---------- Keyboards with emojis ----------
 MAIN_KB = ReplyKeyboardMarkup(
     [
         ["🚀 SEND FOLLOWER"],
@@ -52,7 +51,6 @@ ADMIN_KB = ReplyKeyboardMarkup(
 )
 
 
-# ==================== HEALTH SERVER (Render Free Web Service) ====================
 class _HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -72,7 +70,6 @@ def start_health_server():
     log.info(f"Health server started on port {port}")
 
 
-# ==================== START ====================
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     payload = ctx.args[0] if ctx.args else None
@@ -100,7 +97,6 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text, reply_markup=MAIN_KB)
 
 
-# ==================== SEND FOLLOWER ====================
 async def ask_uid(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     text = (
         "╭━━━ ✦ 🎮 ✦ ━━━╮\n"
@@ -174,7 +170,6 @@ async def run_job_and_report(update, status_msg, target_uid):
     await update.effective_chat.send_message("মেইন মেনু", reply_markup=MAIN_KB)
 
 
-# ==================== REFER / COINS / CHANNEL / COUPON / LEADERBOARD ====================
 async def show_refer(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     me = await ctx.bot.get_me()
     link = f"https://t.me/{me.username}?start=ref_{update.effective_user.id}"
@@ -246,7 +241,6 @@ async def show_leaderboard(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), reply_markup=MAIN_KB)
 
 
-# ==================== ADMIN ====================
 async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != OWNER_ID:
         return
@@ -276,8 +270,6 @@ async def cb_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("➕ ADD", callback_data=f"add_{uid}"),
         InlineKeyboardButton("➖ REMOVE", callback_data=f"rem_{uid}"),
-    ], [
-        InlineKeyboardButton("💬 MSG", callback_data=f"msg_{uid}"),
     ]])
     await q.edit_message_text(f"👤 User ID: {uid}\n💰 Coins: {coins}", reply_markup=kb)
 
@@ -373,10 +365,7 @@ async def msg_router(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await update.message.reply_text("মেইন মেনু", reply_markup=MAIN_KB)
 
 
-# ==================== MAIN ====================
 def main():
-    # Python 3.12+ / 3.14-এ event loop নিজে থেকে তৈরি হয় না —
-    # তাই ম্যানুয়ালি সেট করে দিতে হয়, নইলে PTB ক্র্যাশ করে।
     try:
         loop = asyncio.get_event_loop()
         if loop.is_closed():
