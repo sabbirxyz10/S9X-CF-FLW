@@ -1,8 +1,4 @@
 # storage.py
-"""
-ইউজার/কয়েন/কুপন JSON স্টোরেজ + হিডেন অ্যাকাউন্ট ভল্ট (XOR + zlib + base64)।
-কেউ ভল্টের ফাইল খুলেও প্লেইন দেখতে পাবে না।
-"""
 import base64
 import json
 import os
@@ -16,7 +12,6 @@ _LOCK = threading.RLock()
 _VAULT_XOR_KEY = b"S9X_SECRET_2026_VAULT_KEY_!@#$%"
 
 
-# ---------------- generic json ----------------
 def _load_json(path):
     if not os.path.exists(path):
         return {}
@@ -30,7 +25,8 @@ def _load_json(path):
 def _save_json(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+        # default=str — যাতে কোনো bytes/int unexpected কিছু থাকলেও ক্র্যাশ না করে
+        json.dump(data, f, indent=2, ensure_ascii=False, default=str)
     os.replace(tmp, path)
 
 
@@ -43,7 +39,6 @@ def init_db():
             _save_vault([])
 
 
-# ---------------- users / coins ----------------
 def ensure_user(user_id, username=None, first_name=None, referred_by=None):
     with _LOCK:
         users = _load_json(USERS_FILE)
@@ -140,14 +135,14 @@ def get_all_users():
         return arr
 
 
-# ---------------- hidden account vault ----------------
+# ---------------- vault ----------------
 def _xor(data: bytes) -> bytes:
     k = _VAULT_XOR_KEY
     return bytes(b ^ k[i % len(k)] for i, b in enumerate(data))
 
 
 def _save_vault(accounts: list):
-    raw = json.dumps(accounts, ensure_ascii=False).encode("utf-8")
+    raw = json.dumps(accounts, ensure_ascii=False, default=str).encode("utf-8")
     comp = zlib.compress(raw, level=9)
     enc = _xor(comp)
     b64 = base64.b64encode(enc)
@@ -177,28 +172,54 @@ def save_vault(accounts: list):
         _save_vault(accounts)
 
 
+def _to_clean_str(v):
+    if isinstance(v, bytes):
+        try:
+            return v.decode("utf-8")
+        except Exception:
+            return v.decode("latin-1", errors="ignore")
+    return str(v) if v is not None else ""
+
+
 def add_accounts(new_accounts: list):
-    """ইউনিক uid অনুযায়ী নতুন অ্যাকাউন্ট যোগ করে।"""
     with _LOCK:
         vault = load_vault()
         by_uid = {str(a.get("uid")): a for a in vault}
         added = 0
         for acc in new_accounts:
-            uid = str(acc.get("uid"))
+            uid = _to_clean_str(acc.get("uid"))
             if not uid:
                 continue
+            clean = {
+                "uid": uid,
+                "password": _to_clean_str(acc.get("password")),
+                "account_id": _to_clean_str(acc.get("account_id")),
+                "name": _to_clean_str(acc.get("name")),
+                "created": _to_clean_str(acc.get("created")),
+                "region": _to_clean_str(acc.get("region") or "BD"),
+                "access_token": _to_clean_str(acc.get("access_token")),
+                "status": _to_clean_str(acc.get("status") or "ACTIVE"),
+                "jwt_token": _to_clean_str(acc.get("jwt_token")),
+                "server_url": _to_clean_str(acc.get("server_url")),
+                "followed_targets": list(acc.get("followed_targets") or []),
+            }
             if uid in by_uid:
-                # keep existing followed_targets, update auth tokens if new
                 existing = by_uid[uid]
-                existing["jwt_token"] = acc.get("jwt_token") or existing.get("jwt_token", "")
-                existing["server_url"] = acc.get("server_url") or existing.get("server_url", "")
-                existing["password"] = acc.get("password") or existing.get("password", "")
-                existing["name"] = acc.get("name") or existing.get("name", "")
-                existing["region"] = acc.get("region") or existing.get("region", "BD")
+                if clean["jwt_token"]:
+                    existing["jwt_token"] = clean["jwt_token"]
+                if clean["server_url"]:
+                    existing["server_url"] = clean["server_url"]
+                if clean["password"]:
+                    existing["password"] = clean["password"]
+                if clean["name"]:
+                    existing["name"] = clean["name"]
+                if clean["region"]:
+                    existing["region"] = clean["region"]
+                if clean["account_id"]:
+                    existing["account_id"] = clean["account_id"]
             else:
-                acc.setdefault("followed_targets", [])
-                vault.append(acc)
-                by_uid[uid] = acc
+                vault.append(clean)
+                by_uid[uid] = clean
                 added += 1
         _save_vault(vault)
         return added
@@ -243,13 +264,13 @@ def update_account_auth(uid: str, jwt_token: str, server_url: str, account_id: s
         for acc in vault:
             if str(acc.get("uid")) == uid:
                 if jwt_token:
-                    acc["jwt_token"] = jwt_token
+                    acc["jwt_token"] = _to_clean_str(jwt_token)
                     changed = True
                 if server_url:
-                    acc["server_url"] = server_url.rstrip("/")
+                    acc["server_url"] = _to_clean_str(server_url).rstrip("/")
                     changed = True
                 if account_id:
-                    acc["account_id"] = str(account_id)
+                    acc["account_id"] = _to_clean_str(account_id)
                     changed = True
                 break
         if changed:
