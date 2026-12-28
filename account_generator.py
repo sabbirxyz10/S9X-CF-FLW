@@ -1,10 +1,4 @@
 # account_generator.py
-"""
-গেস্ট অ্যাকাউন্ট জেনারেটর — তোমার দেওয়া কোডের ক্লিন ভার্সন।
-নাম হবে: S9X + random digits
-রিটার্ন করা রেকর্ডে server_url সহ সব কিছু থাকবে, যাতে পরে সরাসরি Follow করা যায়।
-কোনো প্লেইনটেক্সট ফাইলে সেভ করবে না — সেভ করবে storage.py ভল্টে।
-"""
 import hashlib
 import hmac
 import json
@@ -107,6 +101,17 @@ def now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _to_str(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bytes):
+        try:
+            return v.decode("utf-8")
+        except Exception:
+            return v.decode("latin-1", errors="ignore")
+    return str(v)
+
+
 def encode_varint(n: int) -> bytes:
     if n < 0:
         return b""
@@ -158,7 +163,7 @@ def decode_protobuf_dict(data: bytes) -> dict:
             try:
                 result[field_num] = {"type": "str", "data": val_bytes.decode("utf-8")}
             except Exception:
-                result[field_num] = {"type": "bytes", "data": val_bytes}
+                result[field_num] = {"type": "str", "data": val_bytes.decode("latin-1", errors="ignore")}
         elif wire_type == 1:
             if offset + 8 > len(data):
                 break
@@ -201,7 +206,6 @@ def create_proto(fields: Dict[Any, Any]) -> bytes:
     return bytes(buf)
 
 
-# ---------- Name Generation: S9X + random digits ----------
 def generate_s9x_name(prefix: str = "S9X") -> str:
     digits = "".join(random.choices(string.digits, k=random.randint(4, 6)))
     return f"{prefix}{digits}"
@@ -255,37 +259,24 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
 
 
 _REAL_CLIENT_PROFILE = {
-    8:  "Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)",
-    9:  "Handheld",
+    8: "Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)",
+    9: "Handheld",
     10: "airtel",
-    12: 1672,
-    13: 750,
-    14: "338",
-    15: "ARMv7 VFPv3 NEON | 2002 | 8",
-    16: 3702,
+    12: 1672, 13: 750, 14: "338",
+    15: "ARMv7 VFPv3 NEON | 2002 | 8", 16: 3702,
     17: "Mali-G52",
     18: "OpenGL ES 3.2 v1.r38p1-01bet0-mbs2v41_0.6d20ec041e51b2f2d25dfc265586ebe8",
-    24: "Handheld",
-    25: "samsung SM-E135F",
-    41: "airtel",
+    24: "Handheld", 25: "samsung SM-E135F", 41: "airtel",
     57: "7428b253defc164018c604a1ebbfebdf",
-    60: 52037,
-    61: 5355,
-    62: 3723,
-    63: 3,
-    64: 5483,
-    65: 52037,
-    66: 5483,
-    67: 52037,
+    60: 52037, 61: 5355, 62: 3723, 63: 3, 64: 5483,
+    65: 52037, 66: 5483, 67: 52037,
     74: "/data/app/com.dts.freefireth-luEmAzOfnaLrcevaINXDzw==/lib/arm64",
     77: "2005116b63d621a3d42d55a46afff998|/data/app/com.dts.freefireth-luEmAzOfnaLrcevaINXDzw==/base.apk",
     94: "KqsHT3Yeqo3RLRl8efNiL3aL/1SHwlSrtK0DwNAqdkNBQz70TeVy+icaIwuR3UK4b65Uf3IG5xBFEv0uu+jQZI+rOYCmNCsXjJT4QcZaYgoaaUGG",
     96: '{"cur_rate":null,"support_etc2":false}',
-    104: 53792,
-    105: 1,
+    104: 53792, 105: 1,
     106: "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|6a424c8e961f5b2ca2bb70259b5a2685",
-    107: DEFAULT_VERCFG_SIGN,
-    108: FIELD_22,
+    107: DEFAULT_VERCFG_SIGN, 108: FIELD_22,
 }
 
 
@@ -583,12 +574,12 @@ class AccountGenerator:
                 return None
             v = rj.get(str(k))
             if isinstance(v, dict) and "data" in v:
-                return v["data"]
+                return _to_str(v["data"])
             if k in rj and not isinstance(rj[k], dict):
-                return rj[k]
+                return _to_str(rj[k])
             if isinstance(v, dict):
-                return v.get("data")
-            return None
+                return _to_str(v.get("data"))
+            return ""
 
         release_v, game_version, login_url, gop_url, app_version = fetch_version_config(region, api.session)
         lang = Config.REGION_LANG.get(region.upper(), "en")
@@ -652,7 +643,9 @@ class AccountGenerator:
                     account_id = _gd(res_json, 1) or account_id
                 if not server_url_raw:
                     continue
-                server_url = str(server_url_raw).rstrip("/")
+                server_url = _to_str(server_url_raw).rstrip("/")
+                if not server_url.startswith("http"):
+                    server_url = "https://" + server_url.lstrip("/")
                 if region.upper() == "IND" and ("client.ind.freefiremobile.com" in server_url
                                                  or "ppmainecoonghj.com" in server_url):
                     server_url = "https://clientbp.freefireind.in"
@@ -667,14 +660,14 @@ class AccountGenerator:
                         pass
                 record = {
                     "uid": str(uid),
-                    "password": password,
-                    "account_id": str(account_id or ""),
-                    "name": nick,
+                    "password": _to_str(password),
+                    "account_id": _to_str(account_id),
+                    "name": _to_str(nick),
                     "created": now_str(),
                     "region": region.upper(),
-                    "access_token": access_token,
+                    "access_token": _to_str(access_token),
                     "status": "ACTIVE",
-                    "jwt_token": jwt_token,
+                    "jwt_token": _to_str(jwt_token),
                     "server_url": server_url,
                     "followed_targets": [],
                 }
@@ -685,7 +678,7 @@ class AccountGenerator:
 
     @classmethod
     def generate_batch(cls, count: int = 10, region: str = "BD", prefix: str = "S9X",
-                       active_mode: bool = True, max_workers: int = 30):
+                       active_mode: bool = True, max_workers: int = 10):
         results: List[Dict[str, Any]] = []
         cb_lock = threading.Lock()
 
@@ -702,7 +695,8 @@ class AccountGenerator:
                 try:
                     acc = fut.result()
                     if acc:
-                        results.append(acc)
+                        with cb_lock:
+                            results.append(acc)
                 except Exception:
                     pass
         return results
